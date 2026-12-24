@@ -1,0 +1,59 @@
+==========================================================
+  WHACK-A-MOLE: MEADOW DELUXE  -  player guide
+==========================================================
+
+HOW TO PLAY (the easy way)
+  Open the "Whack-a-Mole Deluxe" folder and double-click:
+
+      Whack-a-Mole Deluxe.exe
+
+  That's it - no Java installation needed, everything is
+  bundled inside the folder. Keep the whole folder together
+  (it contains the game's built-in runtime).
+
+  Note: because this game is not digitally signed, Windows
+  SmartScreen may show a one-time warning. Click
+  "More info" -> "Run anyway".
+
+ALTERNATIVE (if you already have Java 17+ installed)
+  Double-click  whackamole-deluxe.jar  (or run:
+  java -jar whackamole-deluxe.jar )
+
+HOW TO PLAY (the game way)
+  * Click the moles as they pop out - the hammer follows
+    your mouse and swings when you click.
+  * Chain hits for multipliers: 5 in a row = x2,
+    10 = x3 + FRENZY (everything x2 for a while), 15 = x4.
+  * Clicking empty grass is a whiff and breaks your streak.
+
+THE CAST
+  Mole          +10 points
+  Golden Mole   +50 points, quick! (rare)
+  Bomb          NEVER whack: -25, breaks streak, costs a
+                heart in Survival
+  Frost Mole    freezes time AND moles for ~3s of free hits
+  Double Mole   x2 points for 8 seconds
+  Heart Mole    +3 seconds (Classic/Zen) or +1 heart
+                (Survival)
+
+MODES
+  Classic Frenzy  60 seconds, all moles, levels ramp up
+  Survival        endless, 3 hearts - bombs and escaped
+                  moles cost hearts (Heart moles heal)
+  Zen Garden      90 seconds, no bombs, chill pace
+
+DIFFICULTY
+  Easy / Normal / Hard - changes spawn speed and how often
+  bombs appear.
+
+CONTROLS
+  Mouse click    whack
+  SPACE / ESC    pause & resume
+  Buttons        everything on screen is clickable
+
+HIGH SCORES
+  Saved automatically per mode & difficulty to:
+  C:\Users\<you>\.whackamole_deluxe.properties
+
+HAVE FUN!
+==========================================================
