@@ -1,0 +1,7 @@
+COSMOS SCALE - Windows Release
+
+Double-click CosmosScale\CosmosScale.exe to launch.
+A Java runtime is bundled in CosmosScale\runtime\, so no separate Java installation is needed.
+Keep the CosmosScale\ folder together.
+
+Portable JAR (requires Java 11+): CosmosScale.jar
