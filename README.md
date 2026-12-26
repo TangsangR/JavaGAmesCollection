@@ -18,7 +18,7 @@
    ║   J A V A   G A M E S   C O L L E C T I O N               ║
    ║   ~ a little arcade built out of curiosity ~              ║
    ╚══════════════════════════════════════════════════════════╝
-                       ( •_• )   🎲   ( •_• )
+                       ( •_• )🫳   🎲   🔨( •_• )
 ```
 
 </div>
@@ -45,7 +45,7 @@ closes — new exhibits show up whenever inspiration (and caffeine) strikes.
 |---|---|---|
 | 🌌 **Cosmos Scale** | An interactive micro-to-cosmos explorer: dive from yourself down to atoms and back out to the Sun, then roll straight into a live Solar System orrery. | [`CosmosScale/`](CosmosScale/) |
 | 🐅 **Bagh Chal** | The classic Nepali asymmetric strategy board game — 4 Tigers vs 20 Goats — with an Alpha-Beta AI, local 2-player mode, and an illustrated how-to-play guide. | [`BaghChal/`](BaghChal/) |
-| 🔨 **Whack-a-Mole Deluxe** | A fast, custom-painted arcade whack-a-mole with modes, streaks, bombs, and a cast of Goofy moles. | `WhackAMoleDeluxe/` |
+| 🔨 **Whack-a-Mole Deluxe** | A fast, custom-painted arcade whack-a-mole with modes, streaks, bombs, and a cast of Goofy moles. | [`WhackAMoleDeluxe/`](WhackAMoleDeluxe/) |
 
 Each game folder has its own `README.md` with controls, features, and build steps,
 so pick one and jump straight in.
