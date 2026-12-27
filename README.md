@@ -2,7 +2,7 @@
 
 # 🎮 JavaGAmesCollection
 
-### *"Small games, big swings — handcrafted in Java, one idea at a time."*
+### *"Small games, big dream.. one idea at a time."*
 
 > A growing shelf of playable experiments written in Java. No giant engines, no
 > thousand-file frameworks — just clean code, custom-painted pixels, and the joy
