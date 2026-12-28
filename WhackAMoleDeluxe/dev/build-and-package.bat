@@ -24,7 +24,7 @@ if not exist icon\icon.ico (
 )
 
 echo [3/4] Building portable jar...
-jar --create --file dist\whackamole-deluxe.jar --main-class WhackAMoleDeluxe -C out WhackAMoleDeluxe.class WhackAMoleDeluxe$Mole.class WhackAMoleDeluxe$Particle.class WhackAMoleDeluxe$FloatText.class WhackAMoleDeluxe$MenuButton.class WhackAMoleDeluxe$GamePanel.class || goto :err
+jar --create --file dist\whackamole-deluxe.jar --main-class WhackAMoleDeluxe -C out . || goto :err
 copy /y dist\whackamole-deluxe.jar ..\release\ >nul
 
 echo [4/4] Packaging native app image (.exe)...

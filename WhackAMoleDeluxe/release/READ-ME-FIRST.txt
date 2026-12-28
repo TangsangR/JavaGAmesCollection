@@ -22,9 +22,13 @@ ALTERNATIVE (if you already have Java 17+ installed)
 HOW TO PLAY (the game way)
   * Click the moles as they pop out - the hammer follows
     your mouse and swings when you click.
-  * Chain hits for multipliers: 5 in a row = x2,
-    10 = x3 + FRENZY (everything x2 for a while), 15 = x4.
-  * Clicking empty grass is a whiff and breaks your streak.
+  * Chain hits within 4 seconds to build a streak: 5 in a
+    row = x2, 10 = x3 + FRENZY (everything x2 for a while),
+    15 = x4, 20 = x5, 25 = x6.  5+ is an ULTRA STREAK!
+  * Escaped moles do NOT break your streak. Only clicking
+    empty grass (a whiff) or letting the 4s timer run out does.
+  * Every hit plays a rising streak chime; every 5-streak
+    milestone plays a special achievement fanfare.
 
 THE CAST
   Mole          +10 points
@@ -45,6 +49,16 @@ MODES
 DIFFICULTY
   Easy / Normal / Hard - changes spawn speed and how often
   bombs appear.
+
+SOUND & MUSIC
+  Each mode has its own looping background music:
+    Classic  - warm, chilled Meadow Stroll
+    Survival - slow heartbeat pulse that bursts into a rapid chase
+    Zen      - soft pads and gentle pentatonic bells
+  Click AUDIO (top-right) to open the volume panel:
+    MASTER: ON/OFF  - mute/unmute everything
+    SFX    - / +    - sound effects volume (10% steps)
+    MUSIC  - / +    - music volume (10% steps)
 
 CONTROLS
   Mouse click    whack

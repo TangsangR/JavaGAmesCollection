@@ -1,5 +1,6 @@
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.FloatControl;
 import javax.sound.sampled.SourceDataLine;
 import javax.swing.*;
 import java.awt.*;
@@ -59,6 +60,11 @@ public class WhackAMoleDeluxe extends JFrame {
     static final int FRENZY_AT_STREAK = 10;
     static final int MAX_HEARTS = 5, START_HEARTS = 3;
 
+    // Logical canvas size. Everything is drawn in this coordinate space and
+    // scaled uniformly to fit the actual panel, so the layout stays aligned
+    // at any window size / fullscreen resolution.
+    static final int BASE_W = 840, BASE_H = 730;
+
     // Particle shapes
     static final int SH_CIRCLE = 0, SH_STAR = 1, SH_HEART = 2;
 
@@ -81,6 +87,18 @@ public class WhackAMoleDeluxe extends JFrame {
     }
 
     static boolean soundOn = true;
+    static double sfxVolume = 1.0;
+    static double musicVolume = 0.7;
+    boolean audioPanelOpen = false;
+
+    // Streak stays alive for 4 seconds after the last hit.
+    static final int STREAK_WINDOW = 240;
+
+    // Background music state
+    static final float SR = 44100f;
+    static volatile int musicGen = 0;
+    static volatile SourceDataLine musicLine = null;
+    static volatile String currentMusic = "";
 
     // ==================================================================
     //  Game state
@@ -91,12 +109,13 @@ public class WhackAMoleDeluxe extends JFrame {
     Difficulty diff = Difficulty.NORMAL;
 
     boolean paused = false;
+    boolean pendingGameOver = false;
     String gameOverReason = "TIME'S UP!";
 
     int score, timeLeft = 60, elapsed, level = 1;
     int hearts = START_HEARTS;
 
-    int streak, bestStreak, missCounter;
+    int streak, bestStreak, missCounter, streakTimer;
     int whacked, escaped, escapeCount, clicks, hitClicks;
     double dispStreak; // smoothly animated streak-bar fill source
 
@@ -194,17 +213,43 @@ public class WhackAMoleDeluxe extends JFrame {
     final MenuButton btnPlay = new MenuButton("PLAY", K_PRIMARY, () -> enterScreen(Screen.SETUP), null, null);
     final MenuButton btnHow = new MenuButton("HOW TO PLAY", K_PILL, () -> enterScreen(Screen.HELP), null, null);
     final MenuButton btnQuit = new MenuButton("QUIT", K_GHOST, () -> System.exit(0), null, null);
-    final MenuButton btnSound = new MenuButton("SOUND: ON", K_CHIP, () -> {
+    final MenuButton btnSound = new MenuButton("AUDIO", K_CHIP, () -> {
+        audioPanelOpen = !audioPanelOpen;
+        refreshButtons();
+    }, null, () -> "AUDIO");
+
+    final MenuButton btnMaster = new MenuButton("MASTER: ON", K_CHIP, () -> {
         soundOn = !soundOn;
+        restartMusic();
         sfxClick();
-    }, null, () -> soundOn ? "ON" : "OFF");
+    }, null, () -> soundOn ? "MASTER: ON" : "MASTER: OFF");
+    final MenuButton btnSfxDown = new MenuButton("-", K_CHIP, () -> {
+        sfxVolume = Math.max(0, Math.round((sfxVolume - 0.1) * 10) / 10.0);
+        sfxClick();
+    }, null, null);
+    final MenuButton btnSfxUp = new MenuButton("+", K_CHIP, () -> {
+        sfxVolume = Math.min(1, Math.round((sfxVolume + 0.1) * 10) / 10.0);
+        sfxClick();
+    }, null, null);
+    final MenuButton btnMusDown = new MenuButton("-", K_CHIP, () -> {
+        musicVolume = Math.max(0, Math.round((musicVolume - 0.1) * 10) / 10.0);
+        applyMusicVolume();
+    }, null, null);
+    final MenuButton btnMusUp = new MenuButton("+", K_CHIP, () -> {
+        musicVolume = Math.min(1, Math.round((musicVolume + 0.1) * 10) / 10.0);
+        applyMusicVolume();
+    }, null, null);
+    final MenuButton btnAudioClose = new MenuButton("CLOSE", K_CHIP, () -> {
+        audioPanelOpen = false;
+        refreshButtons();
+    }, null, null);
 
     final MenuButton btnSetupBack = new MenuButton("<  BACK", K_CHIP, () -> enterScreen(Screen.MENU), null, null);
-    final MenuButton btnModeClassic = new MenuButton("Classic Frenzy", K_CARD, () -> { mode = GameMode.CLASSIC; sfxClick(); },
+    final MenuButton btnModeClassic = new MenuButton("Classic Frenzy", K_CARD, () -> { mode = GameMode.CLASSIC; updateMusic(); sfxClick(); },
             () -> mode == GameMode.CLASSIC, null, GameMode.CLASSIC.desc);
-    final MenuButton btnModeSurvival = new MenuButton("Survival", K_CARD, () -> { mode = GameMode.SURVIVAL; sfxClick(); },
+    final MenuButton btnModeSurvival = new MenuButton("Survival", K_CARD, () -> { mode = GameMode.SURVIVAL; updateMusic(); sfxClick(); },
             () -> mode == GameMode.SURVIVAL, null, GameMode.SURVIVAL.desc);
-    final MenuButton btnModeZen = new MenuButton("Zen Garden", K_CARD, () -> { mode = GameMode.ZEN; sfxClick(); },
+    final MenuButton btnModeZen = new MenuButton("Zen Garden", K_CARD, () -> { mode = GameMode.ZEN; updateMusic(); sfxClick(); },
             () -> mode == GameMode.ZEN, null, GameMode.ZEN.desc);
     final MenuButton btnDiffEasy = new MenuButton("EASY", K_PILL, () -> { diff = Difficulty.EASY; sfxClick(); },
             () -> diff == Difficulty.EASY, null);
@@ -230,8 +275,8 @@ public class WhackAMoleDeluxe extends JFrame {
 
     public WhackAMoleDeluxe() {
         setTitle("Whack-a-Mole: Meadow Deluxe");
-        setSize(840, 730);
-        setResizable(false);
+        setSize(BASE_W, BASE_H);
+        setResizable(true);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
@@ -251,13 +296,13 @@ public class WhackAMoleDeluxe extends JFrame {
         gamePanel.setCursor(Toolkit.getDefaultToolkit().createCustomCursor(blank, new Point(0, 0), "hammer"));
         gamePanel.addMouseListener(new MouseAdapter() {
             @Override
-            public void mousePressed(MouseEvent e) { onMousePress(e.getPoint()); }
+            public void mousePressed(MouseEvent e) { onMousePress(toLogical(e.getPoint())); }
         });
         gamePanel.addMouseMotionListener(new MouseAdapter() {
             @Override
-            public void mouseMoved(MouseEvent e) { mousePos = e.getPoint(); }
+            public void mouseMoved(MouseEvent e) { mousePos = toLogical(e.getPoint()); }
             @Override
-            public void mouseDragged(MouseEvent e) { mousePos = e.getPoint(); }
+            public void mouseDragged(MouseEvent e) { mousePos = toLogical(e.getPoint()); }
         });
         add(gamePanel, BorderLayout.CENTER);
 
@@ -285,7 +330,26 @@ public class WhackAMoleDeluxe extends JFrame {
         });
 
         refreshButtons();
+        updateMusic();
         setVisible(true);
+    }
+
+    /** Picks the OST for the current screen/mode. */
+    void updateMusic() {
+        if (screen == Screen.GAME && mode == GameMode.SURVIVAL) setMusic("SURVIVAL");
+        else if (screen == Screen.GAME && mode == GameMode.ZEN) setMusic("ZEN");
+        else setMusic("CLASSIC");
+    }
+
+    /** Converts a panel pixel point into the logical 840x730 canvas space. */
+    Point toLogical(Point p) {
+        int pw = gamePanel.getWidth(), ph = gamePanel.getHeight();
+        if (pw <= 0 || ph <= 0) return p;
+        double scale = Math.min(pw / (double) BASE_W, ph / (double) BASE_H);
+        double offX = (pw - BASE_W * scale) / 2.0;
+        double offY = (ph - BASE_H * scale) / 2.0;
+        return new Point((int) Math.round((p.x - offX) / scale),
+                         (int) Math.round((p.y - offY) / scale));
     }
 
     // ==================================================================
@@ -295,6 +359,7 @@ public class WhackAMoleDeluxe extends JFrame {
     void enterScreen(Screen s) {
         screen = s;
         paused = false;
+        audioPanelOpen = false;
         if (s != Screen.GAME) {
             gameTimer.stop();
             spawnTimer.stop();
@@ -307,6 +372,7 @@ public class WhackAMoleDeluxe extends JFrame {
             hearts = START_HEARTS;
         }
         refreshButtons();
+        updateMusic();
         gamePanel.repaint();
     }
 
@@ -316,6 +382,9 @@ public class WhackAMoleDeluxe extends JFrame {
         score = 0; streak = 0; bestStreak = 0; missCounter = 0;
         whacked = 0; escaped = 0; escapeCount = 0; clicks = 0; hitClicks = 0;
         elapsed = 0; level = 1; hearts = START_HEARTS;
+        pendingGameOver = false;
+        audioPanelOpen = false;
+        streakTimer = 0;
         timeLeft = (mode == GameMode.CLASSIC) ? 60 : (mode == GameMode.ZEN) ? 90 : Integer.MAX_VALUE;
         frostTicks = doubleTicks = frenzyTicks = shakeTicks = 0;
         dispStreak = 0;
@@ -325,6 +394,7 @@ public class WhackAMoleDeluxe extends JFrame {
         spawnTimer.start();
         gameTimer.start();
         refreshButtons();
+        updateMusic();
         sfxStart();
     }
 
@@ -349,6 +419,7 @@ public class WhackAMoleDeluxe extends JFrame {
             saveBestScores();
         }
         refreshButtons();
+        updateMusic();
         sfxGameOver();
     }
 
@@ -381,6 +452,13 @@ public class WhackAMoleDeluxe extends JFrame {
                 else { list.add(btnPauseChip); list.add(btnSound); }
                 break;
             case GAMEOVER: list.add(btnPlayAgain); list.add(btnOverMenu); list.add(btnSound); break;
+        }
+        if (audioPanelOpen) {
+            list.remove(btnSound);
+            list.add(btnMaster);
+            list.add(btnSfxDown); list.add(btnSfxUp);
+            list.add(btnMusDown); list.add(btnMusUp);
+            list.add(btnAudioClose);
         }
         activeButtons = list;
     }
@@ -425,6 +503,15 @@ public class WhackAMoleDeluxe extends JFrame {
                 break;
             }
         }
+        if (audioPanelOpen) {
+            int px = w - 274, py = 64;
+            btnMaster.bounds.setBounds(px + 14, py + 42, 230, 34);
+            btnSfxDown.bounds.setBounds(px + 14, py + 88, 40, 32);
+            btnSfxUp.bounds.setBounds(px + 204, py + 88, 40, 32);
+            btnMusDown.bounds.setBounds(px + 14, py + 128, 40, 32);
+            btnMusUp.bounds.setBounds(px + 204, py + 128, 40, 32);
+            btnAudioClose.bounds.setBounds(px + 14, py + 172, 230, 32);
+        }
         if (screen == Screen.GAME && paused) {
             int cardX = cx - 190, cardY = 150;
             btnResume.bounds.setBounds(cx - 120, cardY + 82, 240, 52);
@@ -439,13 +526,17 @@ public class WhackAMoleDeluxe extends JFrame {
     // ==================================================================
 
     void onMousePress(Point p) {
-        whackTicks = 10;
+        whackTicks = 12;
         for (MenuButton b : activeButtons) {
             if (b.bounds.contains(p)) {
                 b.action.run();
                 gamePanel.repaint();
                 return;
             }
+        }
+        if (audioPanelOpen && new Rectangle(BASE_W - 274, 64, 258, 216).contains(p)) {
+            gamePanel.repaint();
+            return;
         }
         if (screen == Screen.GAME && !paused) {
             clicks++;
@@ -459,6 +550,7 @@ public class WhackAMoleDeluxe extends JFrame {
             }
             if (target == null) {
                 streak = 0;
+                streakTimer = 0;
                 missCounter++;
                 addFloater(p.x, p.y - 14, "WHOOSH!", new Color(90, 90, 90), 13);
                 for (int i = 0; i < 3; i++) {
@@ -470,6 +562,7 @@ public class WhackAMoleDeluxe extends JFrame {
                 handleHit(target);
             }
         }
+        if (pendingGameOver) { pendingGameOver = false; endGame(); }
         gamePanel.repaint();
     }
 
@@ -489,11 +582,15 @@ public class WhackAMoleDeluxe extends JFrame {
 
         boolean inGame = screen == Screen.GAME && !paused;
         if (inGame) {
+            if (streak > 0) {
+                if (streakTimer > 0) streakTimer--;
+                else streak = 0;
+            }
             if (shakeTicks > 0) shakeTicks--;
             if (frostTicks > 0) frostTicks--;
             if (doubleTicks > 0) doubleTicks--;
             if (frenzyTicks > 0) frenzyTicks--;
-            dispStreak += (Math.min(streak, 15) - dispStreak) * 0.2;
+            dispStreak += (Math.min(streak, 25) - dispStreak) * 0.2;
 
             boolean frozen = frostTicks > 0;
             Iterator<Mole> it = moles.iterator();
@@ -514,6 +611,7 @@ public class WhackAMoleDeluxe extends JFrame {
             }
             updateParticles();
             updateFloaters();
+            if (pendingGameOver) { pendingGameOver = false; endGame(); }
         } else {
             // Menu / results: ambient moles poking out for life
             if (screen != Screen.GAME && moles.size() < 2 && random.nextInt(100) < 2 && holesLaid) {
@@ -568,7 +666,7 @@ public class WhackAMoleDeluxe extends JFrame {
         int nl = computeLevel();
         if (nl != level) {
             level = nl;
-            addFloater(gamePanel.getWidth() / 2.0, 340, "LEVEL " + level + "!  faster & more moles!",
+            addFloater(BASE_W / 2.0, 340, "LEVEL " + level + "!  faster & more moles!",
                     new Color(255, 179, 0), 17);
             sfxLevel();
         }
@@ -580,15 +678,16 @@ public class WhackAMoleDeluxe extends JFrame {
     }
 
     int currentSpawnDelay() {
-        int base = (diff == Difficulty.EASY) ? 950 : (diff == Difficulty.HARD) ? 540 : 700;
+        int base = (diff == Difficulty.EASY) ? 760 : (diff == Difficulty.HARD) ? 430 : 560;
         if (mode == GameMode.ZEN) base += 150;
-        int d = base - (level - 1) * 55;
+        int d = base - (level - 1) * 50;
         if (frenzyTicks > 0) d /= 2;
-        return Math.max(240, d);
+        return Math.max(200, d);
     }
 
     int maxConcurrent() {
-        int mc = level >= 4 ? 3 : level >= 2 ? 2 : 1;
+        // Two moles at once from the start so streaks are actually buildable.
+        int mc = level >= 4 ? 4 : level >= 2 ? 3 : 2;
         if (mode == GameMode.ZEN || diff == Difficulty.EASY) mc = Math.min(mc, 2);
         return mc;
     }
@@ -664,6 +763,7 @@ public class WhackAMoleDeluxe extends JFrame {
         m.phase = P_HIT;
         m.phaseTick = 0;
         streak++;
+        streakTimer = STREAK_WINDOW;
         missCounter = 0;
         bestStreak = Math.max(bestStreak, streak);
         whacked++;
@@ -688,9 +788,16 @@ public class WhackAMoleDeluxe extends JFrame {
             default: sfxHit();
         }
 
+        // Streak achievement feedback: rising chime each hit, fanfare on
+        // every 5-streak milestone (5+ is an ULTRA STREAK).
+        sfxStreak(streak);
+        if (streak >= 5 && streak % 5 == 0) {
+            addFloater(BASE_W / 2.0, 296, "ULTRA STREAK!  x" + streak, COL_GOLD, 20);
+        }
+
         if (streak == FRENZY_AT_STREAK && frenzyTicks <= 0) {
             frenzyTicks = FRENZY_DURATION;
-            addFloater(gamePanel.getWidth() / 2.0, 340, "FRENZY!  EVERYTHING x2", COL_RED, 21);
+            addFloater(BASE_W / 2.0, 340, "FRENZY!  EVERYTHING x2", COL_RED, 21);
             sfxLevel();
         }
     }
@@ -702,7 +809,8 @@ public class WhackAMoleDeluxe extends JFrame {
     }
 
     int comboMult() {
-        return streak >= 15 ? 4 : streak >= 10 ? 3 : streak >= 5 ? 2 : 1;
+        return streak >= 25 ? 6 : streak >= 20 ? 5 : streak >= 15 ? 4
+                : streak >= 10 ? 3 : streak >= 5 ? 2 : 1;
     }
 
     void applyHeart(Point hp) {
@@ -725,17 +833,18 @@ public class WhackAMoleDeluxe extends JFrame {
         if (mode != GameMode.SURVIVAL) return;
         hearts--;
         shakeTicks = Math.max(shakeTicks, 10);
-        addFloater(gamePanel.getWidth() / 2.0, 370, "LOST A HEART!  (" + why + ")", new Color(183, 28, 28), 16);
+        addFloater(BASE_W / 2.0, 370, "LOST A HEART!  (" + why + ")", new Color(183, 28, 28), 16);
         sfxHeartLost();
-        if (hearts <= 0) endGame();
+        if (hearts <= 0) pendingGameOver = true;
     }
 
     void handleEscape(Mole m) {
         if (m.type == MoleType.NORMAL || m.type == MoleType.GOLDEN) {
             escaped++;
             escapeCount++;
-            streak = 0;
             missCounter++;
+            // Escapes no longer kill the streak - only a whiff or the
+            // streak timer running out does.
             if (mode == GameMode.SURVIVAL) {
                 if (m.type == MoleType.GOLDEN) loseHeart("GOLDEN ESCAPED!");
                 else if (escapeCount % 3 == 0) loseHeart("3 MOLES ESCAPED!");
@@ -875,7 +984,8 @@ public class WhackAMoleDeluxe extends JFrame {
     // ==================================================================
 
     static void playSeq(double[] freqs, int msEach, int amp) {
-        if (!soundOn) return;
+        if (!soundOn || sfxVolume <= 0.001) return;
+        final double vol = sfxVolume;
         Thread t = new Thread(() -> {
             try {
                 AudioFormat fmt = new AudioFormat(44100f, 16, 1, true, false);
@@ -887,7 +997,7 @@ public class WhackAMoleDeluxe extends JFrame {
                     byte[] buf = new byte[n * 2];
                     for (int i = 0; i < n; i++) {
                         double env = 1.0 - (double) i / n;
-                        short v = (short) (Math.sin(2 * Math.PI * f * i / 44100.0) * env * amp);
+                        short v = (short) (Math.sin(2 * Math.PI * f * i / 44100.0) * env * amp * vol);
                         buf[2 * i] = (byte) v;
                         buf[2 * i + 1] = (byte) (v >> 8);
                     }
@@ -902,7 +1012,8 @@ public class WhackAMoleDeluxe extends JFrame {
     }
 
     static void playNoise(int ms, int amp) {
-        if (!soundOn) return;
+        if (!soundOn || sfxVolume <= 0.001) return;
+        final double vol = sfxVolume;
         Thread t = new Thread(() -> {
             try {
                 AudioFormat fmt = new AudioFormat(44100f, 16, 1, true, false);
@@ -916,8 +1027,8 @@ public class WhackAMoleDeluxe extends JFrame {
                     double env = 1.0 - (double) i / n;
                     double white = Math.random() * 2 - 1;
                     last = (last + 0.02 * white) / 1.02;
-                    double val = last * amp * 8 * env
-                            + Math.sin(2 * Math.PI * 70 * i / 44100.0) * amp * 0.6 * env;
+                    double val = last * amp * 8 * env * vol
+                            + Math.sin(2 * Math.PI * 70 * i / 44100.0) * amp * 0.6 * env * vol;
                     short v = (short) Math.max(-32000, Math.min(32000, val));
                     buf[2 * i] = (byte) v;
                     buf[2 * i + 1] = (byte) (v >> 8);
@@ -945,6 +1056,214 @@ public class WhackAMoleDeluxe extends JFrame {
     static void sfxGameOver() { playSeq(new double[]{523, 392, 330, 262}, 140, 8500); }
     static void sfxTick()     { playSeq(new double[]{880}, 60, 5000); }
 
+    /** Streak achievement chime: rising pitch every hit, fanfare on 5-streak milestones. */
+    static void sfxStreak(int streak) {
+        if (streak <= 0) return;
+        if (streak >= 5 && streak % 5 == 0) {
+            playSeq(new double[]{523, 659, 784, 1047, 1319}, 55, 9000);
+        } else {
+            double base = 440 * Math.pow(2, Math.min(streak, 12) / 12.0);
+            playSeq(new double[]{base, base * 1.5}, 32, 6000);
+        }
+    }
+
+    static void applyMusicVolume() {
+        SourceDataLine line = musicLine;
+        if (line == null) return;
+        try {
+            FloatControl gain = (FloatControl) line.getControl(FloatControl.Type.MASTER_GAIN);
+            float db = musicVolume <= 0.001 ? gain.getMinimum()
+                    : (float) (20.0 * Math.log10(musicVolume));
+            db = Math.max(gain.getMinimum(), Math.min(gain.getMaximum(), db));
+            gain.setValue(db);
+        } catch (Exception ignored) { }
+    }
+
+    // ==================================================================
+    //  Background music (synthesized OSTs, one per mode)
+    // ==================================================================
+
+    static synchronized void setMusic(String id) {
+        if (id.equals(currentMusic) && musicLine != null) return;
+        currentMusic = id;
+        restartMusic();
+    }
+
+    static synchronized void restartMusic() {
+        musicGen++;
+        final int gen = musicGen;
+        if (musicLine != null) {
+            try { musicLine.stop(); musicLine.close(); } catch (Exception ignored) { }
+            musicLine = null;
+        }
+        if (!soundOn || currentMusic.isEmpty()) return;
+        final String id = currentMusic;
+        Thread t = new Thread(() -> musicLoop(gen, id));
+        t.setDaemon(true);
+        t.start();
+    }
+
+    static void musicLoop(int gen, String id) {
+        try {
+            byte[] pcm;
+            switch (id) {
+                case "SURVIVAL": pcm = musicSurvival(); break;
+                case "ZEN": pcm = musicZen(); break;
+                default: pcm = musicChill(); break;
+            }
+            AudioFormat fmt = new AudioFormat(SR, 16, 1, true, false);
+            SourceDataLine line = AudioSystem.getSourceDataLine(fmt);
+            line.open(fmt);
+            line.start();
+            musicLine = line;
+            applyMusicVolume();
+            while (gen == musicGen && soundOn) {
+                line.write(pcm, 0, pcm.length);
+            }
+            line.stop();
+            line.close();
+            if (musicLine == line) musicLine = null;
+        } catch (Exception ignored) { }
+    }
+
+    /** Adds one synthesized note into a float mix buffer. */
+    static void addNote(float[] buf, double atSec, double durSec, double midi,
+                        double amp, int wave, boolean pluck) {
+        int s0 = (int) (atSec * SR);
+        int n = (int) (durSec * SR);
+        if (s0 < 0 || s0 >= buf.length || n <= 0) return;
+        if (s0 + n > buf.length) n = buf.length - s0;
+        double freq = 440.0 * Math.pow(2, (midi - 69) / 12.0);
+        int attack = Math.max(1, (int) (n * (pluck ? 0.01 : 0.08)));
+        int rel = Math.max(1, (int) (n * 0.08));
+        for (int i = 0; i < n; i++) {
+            double env;
+            if (i < attack) env = i / (double) attack;
+            else if (pluck) env = Math.exp(-2.8 * (i - attack) / (double) n);
+            else env = Math.min(1.0, (n - i) / (n * 0.25));
+            if (i > n - rel) env *= (n - i) / (double) rel;
+            double ph = 2 * Math.PI * freq * i / SR;
+            double v;
+            switch (wave) {
+                case 1: v = (2 / Math.PI) * Math.asin(Math.sin(ph)); break;          // triangle
+                case 2: v = Math.sin(ph) + 0.30 * Math.sin(2 * ph) + 0.12 * Math.sin(3 * ph); break;
+                default: v = Math.sin(ph); break;
+            }
+            buf[s0 + i] += (float) (v * env * amp);
+        }
+    }
+
+    static byte[] toPcm(float[] buf) {
+        byte[] out = new byte[buf.length * 2];
+        for (int i = 0; i < buf.length; i++) {
+            float v = buf[i];
+            if (v > 0.98f) v = 0.98f; else if (v < -0.98f) v = -0.98f;
+            short s = (short) (v * 32767);
+            out[2 * i] = (byte) s;
+            out[2 * i + 1] = (byte) (s >> 8);
+        }
+        return out;
+    }
+
+    /** Classic Frenzy: warm, relaxed meadow stroll (G major, 84 bpm). */
+    static byte[] musicChill() {
+        double bpm = 84, beat = 60.0 / bpm;
+        int bars = 8;
+        float[] buf = new float[(int) (bars * 4 * beat * SR)];
+        int[][] chords = {
+                {55, 59, 62}, {52, 55, 59}, {48, 52, 55}, {50, 54, 57},
+                {55, 59, 62}, {52, 55, 59}, {48, 52, 55}, {50, 54, 57}
+        };
+        int[][] melody = {
+                {71, 0, 74, 0, 76, 0, 74, 0},
+                {76, 0, 74, 0, 71, 0, 67, 0},
+                {72, 0, 76, 0, 79, 0, 76, 0},
+                {74, 0, 78, 0, 81, 0, 78, 0},
+                {79, 0, 76, 0, 74, 0, 71, 0},
+                {67, 0, 71, 0, 74, 0, 76, 0},
+                {76, 0, 74, 0, 72, 0, 76, 0},
+                {74, 0, 71, 0, 69, 0, 0, 0}
+        };
+        for (int b = 0; b < bars; b++) {
+            double t0 = b * 4 * beat;
+            int[] c = chords[b];
+            addNote(buf, t0, beat * 2, c[0] - 12, 0.16, 0, false);
+            addNote(buf, t0 + 2 * beat, beat * 1.6, c[0] - 12, 0.12, 0, false);
+            for (int e = 0; e < 8; e++) {
+                int note = c[e % 3] + (e >= 4 ? 12 : 0);
+                addNote(buf, t0 + e * beat / 2, beat * 0.5, note, 0.08, 1, true);
+            }
+            for (int e = 0; e < 8; e++) {
+                int mn = melody[b][e];
+                if (mn > 0) addNote(buf, t0 + e * beat / 2, beat * 0.85, mn, 0.13, 2, true);
+            }
+        }
+        return toPcm(buf);
+    }
+
+    /** Survival: tense slow pulse that bursts into a rapid chase (A minor). */
+    static byte[] musicSurvival() {
+        double slowBeat = 60.0 / 74, fastBeat = 60.0 / 156;
+        double slowLen = 4 * 4 * slowBeat, fastLen = 4 * 4 * fastBeat;
+        float[] buf = new float[(int) ((slowLen + fastLen) * SR)];
+        int[][] chords = {{45, 48, 52}, {41, 45, 48}, {43, 47, 50}, {45, 48, 53}};
+
+        // Slow first half: low heartbeat pulse + eerie high stabs
+        for (int b = 0; b < 4; b++) {
+            double t0 = b * 4 * slowBeat;
+            int[] c = chords[b];
+            for (int q = 0; q < 4; q++) {
+                addNote(buf, t0 + q * slowBeat, slowBeat * 0.7, c[0] - 12, 0.20, 0, true);
+                if (q % 2 == 1) addNote(buf, t0 + q * slowBeat, slowBeat * 0.5, c[2], 0.09, 2, true);
+            }
+            addNote(buf, t0 + 0.5 * slowBeat, slowBeat, c[2] + 12, 0.07, 0, true);
+            addNote(buf, t0 + 2.5 * slowBeat, slowBeat, c[1] + 12, 0.07, 0, true);
+        }
+
+        // Rapid second half: driving 16th pulse + urgent melody
+        int[] mel = {76, 0, 79, 0, 81, 0, 79, 76, 0, 74, 0, 76, 0, 72, 0, 71};
+        for (int b = 0; b < 4; b++) {
+            double t0 = slowLen + b * 4 * fastBeat;
+            int[] c = chords[b];
+            for (int e = 0; e < 16; e++) {
+                double t = t0 + e * fastBeat / 4;
+                addNote(buf, t, fastBeat / 4 * 0.9, c[0] - 12, 0.15, 0, true);
+                int arp = c[e % 3] + ((e / 3) % 2) * 12;
+                addNote(buf, t, fastBeat / 4 * 0.8, arp, 0.09, 1, true);
+            }
+            for (int e = 0; e < 16; e++) {
+                if (mel[e] > 0) addNote(buf, t0 + e * fastBeat / 4, fastBeat * 0.9, mel[e], 0.13, 2, true);
+            }
+        }
+        return toPcm(buf);
+    }
+
+    /** Zen Garden: gentle pentatonic bells over soft pads (C major, 58 bpm). */
+    static byte[] musicZen() {
+        double bpm = 58, beat = 60.0 / bpm;
+        int bars = 6;
+        float[] buf = new float[(int) (bars * 4 * beat * SR)];
+        int[][] pads = {
+                {48, 55, 60, 64}, {52, 59, 62, 67}, {50, 57, 62, 65},
+                {48, 55, 60, 64}, {53, 60, 65, 69}, {55, 62, 67, 71}
+        };
+        int[] bells = {
+                72, 0, 74, 0, 76, 0, 79, 0,  81, 0, 79, 0, 76, 0, 74, 0,
+                72, 0, 76, 0, 79, 0, 84, 0,  81, 0, 79, 0, 76, 0, 72, 0,
+                74, 0, 76, 0, 79, 0, 81, 0,  79, 0, 76, 0, 74, 0, 72, 0
+        };
+        for (int b = 0; b < bars; b++) {
+            double t0 = b * 4 * beat;
+            int[] c = pads[b];
+            for (int i = 0; i < c.length; i++) addNote(buf, t0, beat * 4, c[i], 0.06, 2, false);
+            for (int e = 0; e < 8; e++) {
+                int bn = bells[b * 8 + e];
+                if (bn > 0) addNote(buf, t0 + e * beat / 2, beat * 2.2, bn, 0.10, 0, true);
+            }
+        }
+        return toPcm(buf);
+    }
+
     Color colorFor(MoleType type) {
         switch (type) {
             case GOLDEN: return new Color(255, 193, 7);
@@ -969,10 +1288,23 @@ public class WhackAMoleDeluxe extends JFrame {
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
 
-            int w = getWidth();
-            int h = getHeight();
+            int pw = getWidth(), ph = getHeight();
+            if (pw <= 0 || ph <= 0) return;
 
-            if (!holesLaid && w > 0) layoutHoles(w, h);
+            // Fit the logical 840x730 canvas into the real panel, preserving
+            // aspect ratio, and letterbox the leftover area.
+            double scale = Math.min(pw / (double) BASE_W, ph / (double) BASE_H);
+            double offX = (pw - BASE_W * scale) / 2.0;
+            double offY = (ph - BASE_H * scale) / 2.0;
+            g2.setColor(new Color(20, 32, 26));
+            g2.fillRect(0, 0, pw, ph);
+            g2.translate(offX, offY);
+            g2.scale(scale, scale);
+
+            int w = BASE_W;
+            int h = BASE_H;
+
+            if (!holesLaid) layoutHoles(w, h);
             layoutButtons(w, h);
 
             int shx = 0, shy = 0;
@@ -1046,6 +1378,8 @@ public class WhackAMoleDeluxe extends JFrame {
                 FontMetrics fmz = g2.getFontMetrics();
                 g2.drawString(msg, w / 2 - fmz.stringWidth(msg) / 2, 140);
             }
+
+            if (audioPanelOpen) drawAudioPanel(g2, w);
 
             // Buttons on top of everything
             for (MenuButton b : activeButtons) {
@@ -1241,9 +1575,45 @@ public class WhackAMoleDeluxe extends JFrame {
                 off = (1 - e) * 76;
             }
 
+            // --- alive idle / impact motion ---
+            int seed = m.hole * 41 + m.type.ordinal() * 17;
+            double bob = 0, sway = 0, sx = 1, sy = 1;
+            if (m.phase == P_UP || m.phase == P_RISE || m.phase == P_HIT) {
+                double ph = (animTick + seed) * 0.11;
+                bob = Math.sin(ph) * 1.6;
+                sway = Math.sin(ph * 0.7) * 2.2;
+                double breath = 1 + Math.sin(ph * 0.85) * 0.025;
+                sx = 2 - breath;
+                sy = breath;
+            }
+            if (m.phase == P_RISE) {
+                // tall stretch while popping up
+                sx *= 1.08 - 0.08 * t;
+                sy *= 0.90 + 0.10 * t;
+            }
+            if (m.phase == P_HIT) {
+                // squash + jiggle on impact
+                double ht = m.phaseTick / (double) HIT_TICKS;
+                double sq = Math.max(0, 1 - ht * 2.2);
+                sx *= 1 + 0.22 * sq;
+                sy *= 1 - 0.28 * sq;
+                sway += Math.sin(m.phaseTick * 0.9) * 6 * (1 - ht);
+            }
+            if (m.phase == P_HIDE) {
+                sx *= 1 - 0.08 * t;
+                sy *= 1 + 0.08 * t;
+            }
+
+            AffineTransform oldTx = g2.getTransform();
             Shape oldClip = g2.getClip();
             g2.setClip(new Ellipse2D.Double(cx - 48, cy - 92, 96, 94));
-            g2.translate(0, off);
+            g2.translate(0, off + bob);
+            AffineTransform tr = new AffineTransform();
+            tr.translate(cx, cy);
+            tr.rotate(Math.toRadians(sway));
+            tr.scale(sx, sy);
+            tr.translate(-cx, -cy);
+            g2.transform(tr);
             if (m.phase == P_BOOM) {
                 drawBombBlast(g2, cx, cy, m.phaseTick);
             } else if (m.type == MoleType.BOMB) {
@@ -1251,7 +1621,7 @@ public class WhackAMoleDeluxe extends JFrame {
             } else {
                 drawMoleBody(g2, cx, cy, m);
             }
-            g2.translate(0, -off);
+            g2.setTransform(oldTx);
             g2.setClip(oldClip);
 
             if (screen == Screen.GAME && frostTicks > 0 && m.phase != P_HIT && m.phase != P_BOOM) {
@@ -1351,6 +1721,7 @@ public class WhackAMoleDeluxe extends JFrame {
                 }
                 default: {
                     g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    boolean blink = ((animTick + m.hole * 31 + m.type.ordinal() * 7) % 150) < 7;
                     if (streak >= 3 && screen == Screen.GAME) {
                         g2.setColor(Color.WHITE);
                         g2.fillOval(cx - 19, cy - 46, 13, 13);
@@ -1371,8 +1742,14 @@ public class WhackAMoleDeluxe extends JFrame {
                         g2.fillArc(cx - 11, cy - 20, 22, 14, 180, 180);
                     } else {
                         g2.setColor(Color.BLACK);
-                        g2.fillOval(cx - 16, cy - 43, 8, 8);
-                        g2.fillOval(cx + 8, cy - 43, 8, 8);
+                        if (blink) {
+                            g2.drawLine(cx - 16, cy - 40, cx - 8, cy - 40);
+                            g2.drawLine(cx + 8, cy - 40, cx + 16, cy - 40);
+                        } else {
+                            int look = (int) Math.round(Math.sin((animTick + m.hole * 23) * 0.05) * 2);
+                            g2.fillOval(cx - 16 + look, cy - 43, 8, 8);
+                            g2.fillOval(cx + 8 + look, cy - 43, 8, 8);
+                        }
                         g2.drawLine(cx - 19, cy - 48, cx - 7, cy - 44);
                         g2.drawLine(cx + 19, cy - 48, cx + 7, cy - 44);
                         g2.draw(new QuadCurve2D.Double(cx - 10, cy - 16, cx + 2, cy - 11, cx + 12, cy - 19));
@@ -1533,7 +1910,7 @@ public class WhackAMoleDeluxe extends JFrame {
             g2.setColor(new Color(255, 255, 255, 40));
             g2.setStroke(new BasicStroke(1.2f));
             g2.drawRoundRect(bx, by, bw, 22, 12, 12);
-            int fillW = (int) ((bw - 6) * dispStreak / 15.0);
+            int fillW = (int) ((bw - 6) * dispStreak / 25.0);
             Color fill = streak >= 10 ? COL_RED : streak >= 5 ? new Color(255, 167, 38) : new Color(129, 199, 132);
             if (fillW > 3) {
                 g2.setColor(fill);
@@ -1541,7 +1918,8 @@ public class WhackAMoleDeluxe extends JFrame {
             }
             g2.setColor(Color.WHITE);
             g2.setFont(font(Font.BOLD, 11));
-            String txt = "STREAK " + streak + (comboMult() > 1 ? "   x" + comboMult() : "");
+            String txt = (streak >= 5 ? "ULTRA STREAK " : "STREAK ") + streak
+                    + (comboMult() > 1 ? "   x" + comboMult() : "");
             FontMetrics fm = g2.getFontMetrics();
             g2.drawString(txt, cx - fm.stringWidth(txt) / 2, by + 15);
 
@@ -1647,7 +2025,7 @@ public class WhackAMoleDeluxe extends JFrame {
             fm = g2.getFontMetrics();
             String tip = "click moles  -  avoid bombs  -  SPACE pauses  -  high scores save automatically";
             g2.setColor(new Color(255, 255, 255, 190));
-            g2.drawString(tip, cx - fm.stringWidth(tip) / 2, getHeight() - 22);
+            g2.drawString(tip, cx - fm.stringWidth(tip) / 2, BASE_H - 22);
         }
 
         private void drawSetupScreen(Graphics2D g2, int w) {
@@ -1715,8 +2093,8 @@ public class WhackAMoleDeluxe extends JFrame {
             g2.drawString("STREAKS", x0 + 28, y0 + 292);
             g2.setFont(font(Font.PLAIN, 13));
             g2.setColor(COL_TEXT_DARK);
-            g2.drawString("5 in a row = x2      10 = x3 + FRENZY      15 = x4", x0 + 28, y0 + 314);
-            g2.drawString("Clicking empty grass is a whiff and breaks your streak.", x0 + 28, y0 + 334);
+            g2.drawString("5 in a row = x2      10 = x3 + FRENZY      15 = x4      20 = x5", x0 + 28, y0 + 314);
+            g2.drawString("Chain hits within 4s. 5+ = ULTRA STREAK! A whiff still breaks it.", x0 + 28, y0 + 334);
 
             g2.setFont(font(Font.BOLD, 14));
             g2.setColor(new Color(202, 140, 10));
@@ -1791,6 +2169,38 @@ public class WhackAMoleDeluxe extends JFrame {
         // ------------------------------------------------------------
         //  Buttons
         // ------------------------------------------------------------
+
+        private void drawAudioPanel(Graphics2D g2, int w) {
+            int px = w - 274, py = 64, pw = 258, ph = 216;
+            g2.setColor(new Color(20, 24, 22, 80));
+            g2.fillRoundRect(px, py + 5, pw, ph, 18, 18);
+            g2.setColor(new Color(250, 243, 221, 248));
+            g2.fillRoundRect(px, py, pw, ph, 18, 18);
+            g2.setColor(new Color(121, 85, 72, 160));
+            g2.setStroke(new BasicStroke(2f));
+            g2.drawRoundRect(px, py, pw, ph, 18, 18);
+
+            g2.setColor(COL_TEXT_DARK);
+            g2.setFont(font(Font.BOLD, 16));
+            g2.drawString("AUDIO", px + 16, py + 26);
+
+            g2.setFont(font(Font.BOLD, 12));
+            g2.setColor(new Color(110, 90, 80));
+            int rowY = py + 88;
+            g2.drawString("SFX", px + 64, rowY + 21);
+            String sp = Math.round(sfxVolume * 100) + "%";
+            FontMetrics fm = g2.getFontMetrics();
+            g2.setColor(COL_TEXT_DARK);
+            g2.drawString(sp, px + 200 - fm.stringWidth(sp), rowY + 21);
+
+            g2.setColor(new Color(110, 90, 80));
+            int rowY2 = py + 128;
+            g2.drawString("MUSIC", px + 64, rowY2 + 21);
+            String mp = Math.round(musicVolume * 100) + "%";
+            fm = g2.getFontMetrics();
+            g2.setColor(COL_TEXT_DARK);
+            g2.drawString(mp, px + 200 - fm.stringWidth(mp), rowY2 + 21);
+        }
 
         private Color mix(Color a, Color b, double t) {
             t = Math.max(0, Math.min(1, t));
@@ -1976,29 +2386,92 @@ public class WhackAMoleDeluxe extends JFrame {
 
         private void drawHammer(Graphics2D g2) {
             if (mousePos == null) return;
+            final int L = 62;          // handle length: pivot to head centre
+            final int TOTAL = 12;
+            double q = whackTicks > 0 ? 1.0 - whackTicks / (double) TOTAL : 1.0;
+
+            // swing: 0 = resting, negative = wind-up, 1 = full strike on cursor
             double swing;
             if (whackTicks > 0) {
-                double q = 1.0 - whackTicks / 10.0; // 0 -> 1 through the swing
-                swing = Math.toRadians(105) * Math.sin(Math.PI * q);
+                if (q < 0.20) {                       // anticipation: lift back
+                    double a = q / 0.20;
+                    swing = -0.35 * a * a;
+                } else if (q < 0.52) {                // fast downward strike
+                    double a = (q - 0.20) / 0.32;
+                    swing = -0.35 + 1.35 * a * a;
+                } else {                              // rebound and settle
+                    double a = (q - 0.52) / 0.48;
+                    double e = 1 - Math.pow(1 - a, 3);
+                    swing = 1.0 * (1 - e) - Math.sin(a * Math.PI) * 0.06;
+                }
             } else {
                 swing = 0;
             }
-            double idle = Math.toRadians(-38) + Math.sin(animTick * 0.05) * Math.toRadians(2);
+
+            double idleAngle = Math.toRadians(58) + Math.sin(animTick * 0.05) * Math.toRadians(3);
+            double strikeAngle = Math.toRadians(-10);
+            double angle = idleAngle + (strikeAngle - idleAngle) * swing;
+
+            // Pivot sits below the cursor so the head dips low onto the cursor at full strike.
+            double pivotX = mousePos.x;
+            double pivotY = mousePos.y + L + 4 - (1 - swing) * 6;
+
+            // Impact ring when the head slams down.
+            if (whackTicks > 0 && q >= 0.20 && q <= 0.72) {
+                double k = (q - 0.20) / 0.52;
+                int r = 10 + (int) (k * 28);
+                int alpha = Math.max(0, (int) (150 * (1 - k)));
+                g2.setColor(new Color(255, 255, 255, alpha));
+                g2.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.drawOval((int) (mousePos.x - r), (int) (mousePos.y - r * 0.6),
+                        r * 2, (int) (r * 1.2));
+            }
 
             Graphics2D g = (Graphics2D) g2.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.translate(mousePos.x, mousePos.y);
-            g.rotate(idle + swing);
-            g.setColor(new Color(141, 110, 74));
-            g.fillRoundRect(-5, 6, 10, 62, 6, 6);
-            g.setColor(new Color(104, 79, 52));
-            g.drawRoundRect(-5, 6, 10, 62, 6, 6);
-            g.setColor(new Color(144, 164, 174));
-            g.fillRoundRect(-26, -16, 52, 24, 9, 9);
-            g.setColor(new Color(96, 125, 139));
-            g.drawRoundRect(-26, -16, 52, 24, 9, 9);
-            g.setColor(new Color(176, 190, 197));
-            g.fillRoundRect(-26, -16, 52, 8, 9, 9);
+            g.translate(pivotX, pivotY);
+            g.rotate(angle);
+
+            // Motion streaks on the fast down-swing.
+            if (whackTicks > 0 && q > 0.18 && q < 0.58) {
+                g.setStroke(new BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                for (int i = 1; i <= 3; i++) {
+                    double off = Math.toRadians(16 * i);
+                    g.setColor(new Color(255, 255, 255, 60 - i * 15));
+                    g.drawArc(-L, -L, L * 2, L * 2,
+                            (int) Math.toDegrees(off) - 90, 26);
+                }
+            }
+
+            // Handle with a wood gradient and wrapped grip.
+            GradientPaint handle = new GradientPaint(-5, 0, new Color(176, 132, 86),
+                    5, 0, new Color(110, 78, 48));
+            g.setPaint(handle);
+            g.fillRoundRect(-5, -L + 4, 10, L + 6, 8, 8);
+            g.setColor(new Color(86, 60, 37));
+            g.setStroke(new BasicStroke(1.2f));
+            g.drawRoundRect(-5, -L + 4, 10, L + 6, 8, 8);
+            g.setColor(new Color(70, 48, 30));
+            for (int gy = -8; gy >= -30; gy -= 7) {
+                g.drawLine(-5, gy, 5, gy - 4);
+            }
+
+            // Steel head, squashed slightly on impact.
+            boolean impact = whackTicks > 0 && q > 0.45 && q < 0.80;
+            int hw = impact ? 56 : 52;
+            int hh = impact ? 20 : 22;
+            GradientPaint steel = new GradientPaint(0, -L - hh / 2, new Color(220, 232, 238),
+                    0, -L + hh / 2, new Color(120, 144, 156));
+            g.setPaint(steel);
+            g.fillRoundRect(-hw / 2, -L - hh / 2, hw, hh, 9, 9);
+            g.setColor(new Color(84, 110, 122));
+            g.setStroke(new BasicStroke(1.6f));
+            g.drawRoundRect(-hw / 2, -L - hh / 2, hw, hh, 9, 9);
+            g.setColor(new Color(255, 255, 255, 140));
+            g.fillRoundRect(-hw / 2 + 5, -L - hh / 2 + 3, hw - 10, 5, 4, 4);
+            g.setColor(new Color(60, 45, 30, 70));
+            g.fillRoundRect(-hw / 2 + 4, -L + hh / 2 - 2, hw - 8, 4, 3, 3);
+
             g.dispose();
         }
     }
