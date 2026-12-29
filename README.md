@@ -104,6 +104,23 @@ predictable, and easy to browse. (`WhackAMoleDeluxe/` is the older layout with a
 
 ## Quick Start
 
+### ⬇️ Download an installer (easiest)
+
+Every game has a one-click Windows installer on the
+**[Releases page](https://github.com/TangsangR/JavaGAmesCollection/releases/latest)** —
+each setup bundles its own Java runtime, so nothing else needs installing.
+
+| Game | Installer |
+|---|---|
+| 🐯 Bagh Chal | [`BaghChal-Setup.exe`](https://github.com/TangsangR/JavaGAmesCollection/releases/latest/download/BaghChal-Setup.exe) |
+| 🔨 Whack-a-Mole Deluxe | [`WhackAMoleDeluxe-Setup.exe`](https://github.com/TangsangR/JavaGAmesCollection/releases/latest/download/WhackAMoleDeluxe-Setup.exe) |
+| 🌌 Cosmos Scale | [`CosmosScale-Setup.exe`](https://github.com/TangsangR/JavaGAmesCollection/releases/latest/download/CosmosScale-Setup.exe) |
+
+> These builds are unsigned, so Windows SmartScreen may warn on first run:
+> **More info → Run anyway**.
+
+### 🎮 Or run it straight from the repo
+
 **Just want to play?** Open the game's `release/` folder:
 
 - Double-click the `.exe` inside the app subfolder — **no Java needed**, the
